@@ -44,21 +44,20 @@ jobs:
       
       - name: 安装Chrome和ChromeDriver
         run: |
-          # GitHub 自带 runner 默认没有 Google 的 apt 源，直接 apt-get install
-          # google-chrome-stable 会报 "Unable to locate package"，所以先加源。
           sudo apt-get update
           sudo apt-get install -y wget curl unzip ca-certificates
 
-          # 添加 Google Chrome 官方源（现代写法用 signed-by 密钥环，避免已废弃的 apt-key）
-          sudo install -d /etc/apt/keyrings
-          sudo wget -q -O /etc/apt/keyrings/google-linux-signing-key.gpg \
-            https://dl.google.com/linux/linux_signing_key.pub
-          echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-linux-signing-key.gpg] \
-            https://dl.google.com/linux/chrome/deb/ stable main" | \
-            sudo tee /etc/apt/sources.list.d/google-chrome.list
-
-          sudo apt-get update
-          sudo apt-get install -y google-chrome-stable
+          # 直接下载官方 .deb 安装，不用 Google 的 apt 仓库：
+          # 仓库签名密钥会不定期轮换（NO_PUBKEY 事故），.deb 方式与密钥/仓库完全解耦。
+          # 从 Packages 索引动态解析最新 stable 版本的 .deb，不写死版本号。
+          PKG_URL="https://dl.google.com/linux/chrome/deb"
+          F=$(curl -fsSL "$PKG_URL/dists/stable/main/binary-amd64/Packages" \
+            | awk '/^Package: google-chrome-stable$/{f=1} f && /^Filename:/{print $2; exit}')
+          [ -n "$F" ] || { echo "未解析到 Chrome .deb 路径"; exit 1; }
+          echo "下载: $PKG_URL/$F"
+          wget -q -O /tmp/google-chrome-stable.deb "$PKG_URL/$F"
+          # apt 自动从 Ubuntu 源补齐 Chrome 所需依赖
+          sudo apt-get install -y /tmp/google-chrome-stable.deb
 
           # 安装Chrome在无头模式下运行所需的依赖库
           sudo apt-get install -y \
