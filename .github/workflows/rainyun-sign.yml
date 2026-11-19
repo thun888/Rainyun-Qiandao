@@ -7,15 +7,21 @@ on:
 
 jobs:
   sign-in:
-    runs-on: ubuntu-latest
-    # runs-on: self-hosted
+    # 固定镜像：不用 ubuntu-latest（它会随 GitHub 升级悄悄漂移，正是本次 3.9 消失的根因）。
+    # ubuntu-24.04 是当前稳定镜像、保留时间最长；若你的账号看不到 24.04，可改成 ubuntu-26.04。
+    runs-on: ubuntu-24.04
+    # runs-on: self-hosted     # 想彻底自己控制环境时，可切换到自托管 runner
+    timeout-minutes: 30        # 防止 Chrome/网络卡死时无限占用 runner；多账户签到时间长可自行调大
     steps:
       - uses: actions/checkout@v3
       
       - name: 设置Python
-        uses: actions/setup-python@v4
+        # v5 适配新版 Ubuntu（24.04/26.04）；3.9 已不再随新版 Ubuntu 提供
+        # 选 3.11：numpy~=1.24.4 最高只发布到 cp311 的 wheel（无 cp312）
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
+          python-version: '3.11'
+          check-latest: true
       
       - name: 缓存Python依赖
         uses: actions/cache@v3
@@ -38,8 +44,22 @@ jobs:
       
       - name: 安装Chrome和ChromeDriver
         run: |
+          # GitHub 自带 runner 默认没有 Google 的 apt 源，直接 apt-get install
+          # google-chrome-stable 会报 "Unable to locate package"，所以先加源。
           sudo apt-get update
-          sudo apt-get install -y google-chrome-stable curl unzip
+          sudo apt-get install -y wget curl unzip ca-certificates
+
+          # 添加 Google Chrome 官方源（现代写法用 signed-by 密钥环，避免已废弃的 apt-key）
+          sudo install -d /etc/apt/keyrings
+          sudo wget -q -O /etc/apt/keyrings/google-linux-signing-key.gpg \
+            https://dl.google.com/linux/linux_signing_key.pub
+          echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-linux-signing-key.gpg] \
+            https://dl.google.com/linux/chrome/deb/ stable main" | \
+            sudo tee /etc/apt/sources.list.d/google-chrome.list
+
+          sudo apt-get update
+          sudo apt-get install -y google-chrome-stable
+
           # 安装Chrome在无头模式下运行所需的依赖库
           sudo apt-get install -y \
             libx11-6 \
@@ -61,6 +81,9 @@ jobs:
             libgdk-pixbuf2.0-0
           # 使用webdriver-manager自动管理ChromeDriver版本
           pip install webdriver-manager chromedriver-binary-auto
+
+          # 校验 Chrome 是否装好（--version 不需要 X/显示器）
+          google-chrome-stable --version
       
       - name: 确保temp目录存在
         run: mkdir -p temp
@@ -109,3 +132,26 @@ jobs:
       - name: 清理临时文件
         run: rm -rf temp
         if: always()  # 即使前面步骤失败也执行清理
+
+      # 兜底：无论哪一步失败（含未来环境漂移导致的失败），都用已有的推送渠道通知一次，避免“悄悄坏掉”
+      - name: 流水线失败时推送通知
+        if: failure()
+        run: |
+          python -c "import os; from notify import send; send('⚠️ Rainyun 签到流水线失败', '工作流执行失败，请查看日志：\n' + os.environ.get('FAIL_URL',''))"
+        env:
+          HITOKOTO: "false"   # 失败通知不依赖“一言”外部服务，精简一些
+          FAIL_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          PUSH_PLUS_TOKEN: ${{ secrets.PUSH_PLUS_TOKEN }}
+          PUSH_PLUS_USER: ${{ secrets.PUSH_PLUS_USER }}
+          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+          SMTP_SSL: ${{ secrets.SMTP_SSL }}
+          SMTP_EMAIL: ${{ secrets.SMTP_EMAIL }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_NAME: ${{ secrets.SMTP_NAME }}
+          BARK_PUSH: ${{ secrets.BARK_PUSH }}
+          DD_BOT_SECRET: ${{ secrets.DD_BOT_SECRET }}
+          DD_BOT_TOKEN: ${{ secrets.DD_BOT_TOKEN }}
+          FSKEY: ${{ secrets.FSKEY }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_USER_ID: ${{ secrets.TG_USER_ID }}
+          PUSH_KEY: ${{ secrets.PUSH_KEY }}
